@@ -1,0 +1,160 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=1in]{geometry}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{amsmath}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue,
+    pdftitle={A Preliminary 3D PET/CT Baseline for autoPET V 2026},
+    pdfauthor={ExusiaiHY}
+}
+
+\title{A Preliminary 3D PET/CT Baseline for autoPET V 2026}
+\author{ExusiaiHY\\
+\small autoPET2026 Submission Team\\
+\small \url{https://github.com/ExusiaiHY/autoPET2026-submission}}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This short paper describes the preliminary algorithm submitted to the autoPET V 2026 preliminary test phase. The goal of the challenge is lesion segmentation in whole-body PET/CT images with an official Grand Challenge container interface that provides CT, PET, and interaction information. The submitted preliminary system is an automatic 3D PET/CT segmentation baseline based on an nnU-Net-style encoder--decoder architecture with an auxiliary lesion-presence classification head. It was trained on the QIBA-aligned FDG and PSMA PET/CT training data released for autoPET V. The current preliminary container reads the official scribble JSON input to satisfy the evaluation interface but does not yet use scribbles for interactive refinement. This document is intended as a preliminary method description for sanity-check submission and will be updated before the final test phase.
+\end{abstract}
+
+\section{Introduction}
+
+The autoPET V challenge evaluates algorithms for lesion segmentation in whole-body PET/CT. Compared with purely automatic lesion segmentation, the challenge interface includes interaction information so that algorithms can refine predictions using user-provided foreground and background scribbles. As an initial submission, we implemented a conservative automatic PET/CT baseline to validate the complete data conversion, training, Docker packaging, and Grand Challenge submission pipeline.
+
+The present preliminary system focuses on robust container execution and correct input/output handling. It uses CT and PET volumes as image channels and produces a binary tumor-lesion mask in the official output interface. Although the container accepts \texttt{lesion-clicks.json}, the current checkpoint does not yet use scribbles during inference. Scribble-aware refinement is planned for subsequent versions.
+
+\section{Data Preparation}
+
+We used the QIBA-aligned FDG and PSMA PET/CT databases released for autoPET V. After conversion to nnU-Net-style training folders, the training set contained 1611 complete cases, including 1014 FDG cases and 597 PSMA cases. Each complete case contains a CT volume, a PET volume, and a binary lesion label. The image channels were organized as:
+
+\begin{itemize}[leftmargin=*]
+    \item channel 0: CT image;
+    \item channel 1: PET image;
+    \item label: binary tumor-lesion segmentation mask.
+\end{itemize}
+
+During training, CT intensities were clipped to $[-1000, 1000]$ HU and z-score normalized per volume. PET intensities were z-score normalized per volume. The training pipeline used random 3D crops with foreground-biased sampling so that lesion-containing patches were seen frequently enough during optimization.
+
+\section{Model Architecture}
+
+The preliminary model is a 3D nnU-Net-style convolutional encoder--decoder. It receives two input channels, CT and PET, and predicts two segmentation classes: background and lesion. The encoder uses six feature stages with channel widths $(32, 64, 128, 256, 320, 320)$ and strided 3D convolutions for downsampling. The decoder mirrors the encoder and outputs dense segmentation logits.
+
+In addition to the segmentation decoder, we attach a lesion-presence classification head to the encoder bottleneck. This head consists of adaptive average pooling, a fully connected hidden layer, dropout, and a binary output logit. The classification probability is used during inference as an optional gate: if the case-level probability is below a threshold, the segmentation mask can be set to empty to suppress false positives on negative cases.
+
+\section{Training}
+
+The model was trained on a deterministic train/validation split with validation ratio 0.2 and seed 42. The resulting split contained 1289 training cases and 322 validation cases. Training used 3D patches of size $112 \times 160 \times 128$ and the AdamW optimizer. The segmentation objective combined Dice and cross-entropy losses, and the classification branch used binary cross-entropy. Table~\ref{tab:training} summarizes the main training parameters.
+
+\begin{table}[h]
+\centering
+\caption{Main training parameters for the preliminary checkpoint.}
+\label{tab:training}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+Epochs & 50 \\
+Batch size & 4 \\
+Optimizer & AdamW \\
+Learning rate & $1\times10^{-4}$ \\
+Weight decay & $1\times10^{-4}$ \\
+Gradient clipping & 12 \\
+Patch size & $112 \times 160 \times 128$ \\
+Foreground sampling probability & 0.5 \\
+Segmentation loss weight & 1.0 \\
+Classification loss weight & 0.5 \\
+Classification gate threshold & 0.3 \\
+Training GPUs & 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The best checkpoint according to validation gated Dice was selected for the preliminary Docker container. The best training-time validation result was a gated Dice of 0.7040 at epoch 42. The final epoch reached a raw validation Dice of 0.6669, a gated validation Dice of 0.6838, and a classification AUC of 0.9541. These validation values were computed during patch-based training validation and should not be interpreted as final full-volume challenge performance.
+
+\section{Inference and Docker Interface}
+
+The Grand Challenge container follows the official autoPET V interface. It reads one CT MHA file from \texttt{/input/images/ct/}, one PET MHA file from \texttt{/input/images/pet/}, and the interaction file \texttt{/input/lesion-clicks.json}. The predicted binary segmentation is written to \texttt{/output/images/tumor-lesion-segmentation/} as an MHA image using the input CT geometry.
+
+At inference time, the MHA inputs are converted internally for processing, normalized using the same preprocessing as training, and segmented by sliding-window inference. The default inference parameters are shown in Table~\ref{tab:inference}. The Docker image is based on a PyTorch CUDA runtime and is intended to run with GPU acceleration.
+
+\begin{table}[h]
+\centering
+\caption{Default inference parameters in the preliminary container.}
+\label{tab:inference}
+\begin{tabular}{ll}
+\toprule
+Parameter & Value \\
+\midrule
+Patch size & $112 \times 160 \times 128$ \\
+Sliding-window overlap & 0.25 \\
+Classification gate threshold & 0.3 \\
+Minimum component size filter & disabled \\
+Output format & MHA \\
+Output interface & \texttt{tumor-lesion-segmentation} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Preliminary Validation and Observed Failure Modes}
+
+We performed an additional internal validation analysis after training. On the 322-case validation split, a deterministic patch evaluation yielded a mean Dice of 0.5927 on non-empty cases and a median Dice of 0.6796. FDG cases performed better than PSMA cases, with mean non-empty Dice values of 0.6654 and 0.5229, respectively. Small lesions remained difficult, with mean Dice 0.4974 for cases with fewer than 1000 labeled lesion voxels.
+
+Selected full-volume sliding-window checks confirmed that the weakest cases were dominated by small-lesion misses, under-segmentation of multifocal PSMA disease, spatially displaced predictions, and false positives around physiologic FDG uptake. These observations motivate the next development steps: stronger small-lesion and PSMA sampling, hard-negative mining around PET-hot physiologic regions, improved post-processing, and explicit scribble-aware refinement.
+
+\section{Limitations and Future Work}
+
+This preliminary method has three important limitations. First, it is an automatic segmentation baseline and does not yet use scribbles for refinement, even though the official JSON input is accepted. Second, training and validation were patch-based, so full-volume validation needs to be expanded before final submission. Third, the current model is weaker on small lesions and PSMA cases than on larger FDG lesions.
+
+Future work will incorporate foreground and background scribbles as additional spatial prompts, add hard-negative sampling, tune post-processing thresholds per tracer, and compare against a standard nnU-Net v2 full-resolution baseline.
+
+\section{Code Availability}
+
+The preliminary submission code is available at:
+\begin{center}
+\url{https://github.com/ExusiaiHY/autoPET2026-submission}
+\end{center}
+
+Training data and challenge test data are not redistributed in the repository. Model checkpoints are not committed to Git due to file-size limits and challenge packaging constraints; the preliminary Docker container includes the trained checkpoint used for submission.
+
+\section{Conclusion}
+
+We present a preliminary automatic 3D PET/CT segmentation baseline for autoPET V. The method establishes a complete training, inference, and Docker submission pipeline with the official Grand Challenge input/output interface. The preliminary model is intended as a sanity-check submission and as a foundation for subsequent interactive, scribble-aware lesion segmentation improvements.
+
+\begin{thebibliography}{9}
+
+\bibitem{nnunet}
+Isensee, F., Jaeger, P. F., Kohl, S. A. A., Petersen, J., and Maier-Hein, K. H.
+\newblock nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation.
+\newblock \emph{Nature Methods}, 18, 203--211, 2021.
+
+\bibitem{fdgdata}
+Gatidis, S. and Kuestner, T.
+\newblock A whole-body FDG-PET/CT dataset with manually annotated tumor lesions.
+\newblock The Cancer Imaging Archive, 2022.
+
+\bibitem{psmadata}
+Jeblick, K. et al.
+\newblock A whole-body PSMA-PET/CT dataset with manually annotated tumor lesions.
+\newblock The Cancer Imaging Archive, 2024.
+
+\bibitem{autopetv}
+autoPET V Challenge Organizers.
+\newblock autoPET V: Automated Lesion Segmentation in Whole-Body PET/CT.
+\newblock \url{https://autopet-v.grand-challenge.org/}, 2026.
+
+\end{thebibliography}
+
+\end{document}
