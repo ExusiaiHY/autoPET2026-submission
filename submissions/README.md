@@ -20,8 +20,9 @@ The entrypoint follows the official autoPET V baseline interface:
 ```
 
 Notes:
-- The preliminary container accepts `lesion-clicks.json` so that it matches the challenge interface.
-- The current model is the trained automatic PET/CT segmentation baseline and does **not** yet use scribbles interactively.
+- The preliminary container reads `lesion-clicks.json` and applies scribble-aware refinement at inference time.
+- Foreground scribbles force a small positive core, keep touched predicted components, and locally grow PET-hot missed regions.
+- Background scribbles suppress a local region around negative interactions.
 - Model weights are bundled in the image at `/opt/algorithm/weights/autopet_fdg_psma_nnunet_4gpu_best_model.pth`.
 
 ## Included Model
@@ -32,7 +33,14 @@ Notes:
 - Inference parameters:
   - `patch_size=(112, 160, 128)`
   - `overlap=0.25`
-  - `gate_threshold=0.3`
+  - `gate_threshold=0.7` for no-scribble predictions
+  - `disable_gate_on_scribbles=True`
+  - `scribble_radius=3`
+  - `background_radius=5`
+  - `foreground_roi_radius=14`
+  - `foreground_pet_percentile=90`
+  - `foreground_pet_min_fraction=0.65`
+  - `max_scribble_component_voxels=4000`
   - `min_component_voxels=0`
 
 Runtime parameters can be overridden with environment variables:
@@ -41,8 +49,16 @@ Runtime parameters can be overridden with environment variables:
 AUTOPET_DEVICE=cuda
 AUTOPET_PATCH_SIZE=112,160,128
 AUTOPET_OVERLAP=0.25
-AUTOPET_GATE_THRESHOLD=0.3
+AUTOPET_GATE_THRESHOLD=0.7
 AUTOPET_MIN_COMPONENT_VOXELS=0
+AUTOPET_USE_SCRIBBLES=1
+AUTOPET_DISABLE_GATE_ON_SCRIBBLES=1
+AUTOPET_SCRIBBLE_RADIUS=3
+AUTOPET_BACKGROUND_RADIUS=5
+AUTOPET_FOREGROUND_ROI_RADIUS=14
+AUTOPET_FOREGROUND_PET_PERCENTILE=90
+AUTOPET_FOREGROUND_PET_MIN_FRACTION=0.65
+AUTOPET_MAX_SCRIBBLE_COMPONENT_VOXELS=4000
 ```
 
 ## Build
@@ -89,20 +105,18 @@ submissions/test_output/images/tumor-lesion-segmentation/<case>.mha
 ## Export
 
 ```bash
-./submissions/export.sh autopet2026-preliminary:latest submissions/autopet2026_preliminary.tar.gz
+./submissions/export.sh autopet2026-preliminary:latest submissions/autopet2026_preliminary_scribble_v2.tar.gz
 ```
 
 Equivalent command:
 
 ```bash
-docker save autopet2026-preliminary:latest | gzip -c > submissions/autopet2026_preliminary.tar.gz
+docker save autopet2026-preliminary:latest | gzip -c > submissions/autopet2026_preliminary_scribble_v2.tar.gz
 ```
 
 ## Current Export
 
-- File: `submissions/autopet2026_preliminary.tar.gz`
-- SHA256: `18f8e3e99a2dd8dda61336ced3ee309c4cc55a039353f4f62d8bdb746e0ac81c`
-- Size: about `3.5G`
+Create a fresh export after rebuilding; the older `submissions/autopet2026_preliminary.tar.gz` predates the scribble-aware refinement.
 
 ## Submission Steps
 

@@ -13,11 +13,11 @@
     linkcolor=blue,
     citecolor=blue,
     urlcolor=blue,
-    pdftitle={A Preliminary 3D PET/CT Baseline for autoPET V 2026},
+    pdftitle={A Scribble-Aware 3D PET/CT Baseline for autoPET V 2026},
     pdfauthor={ExusiaiHY}
 }
 
-\title{A Preliminary 3D PET/CT Baseline for autoPET V 2026}
+\title{A Scribble-Aware 3D PET/CT Baseline for autoPET V 2026}
 \author{ExusiaiHY\\
 \small autoPET2026 Submission Team\\
 \small \url{https://github.com/ExusiaiHY/autoPET2026-submission}}
@@ -27,15 +27,14 @@
 \maketitle
 
 \begin{abstract}
-This short paper describes the preliminary algorithm submitted to the autoPET V 2026 preliminary test phase. The goal of the challenge is lesion segmentation in whole-body PET/CT images with an official Grand Challenge container interface that provides CT, PET, and interaction information. The submitted preliminary system is an automatic 3D PET/CT segmentation baseline based on an nnU-Net-style encoder--decoder architecture with an auxiliary lesion-presence classification head. It was trained on the QIBA-aligned FDG and PSMA PET/CT training data released for autoPET V. The current preliminary container reads the official scribble JSON input to satisfy the evaluation interface but does not yet use scribbles for interactive refinement. This document is intended as a preliminary method description for sanity-check submission and will be updated before the final test phase.
+This short paper describes the preliminary algorithm submitted to the autoPET V 2026 preliminary test phase. The goal of the challenge is lesion segmentation in whole-body PET/CT images with an official Grand Challenge container interface that provides CT, PET, and foreground/background interaction information. The submitted system combines an automatic 3D PET/CT segmentation model with scribble-aware inference-time refinement. The automatic model is an nnU-Net-style encoder--decoder with an auxiliary lesion-presence classification head, trained on the QIBA-aligned FDG and PSMA PET/CT training data released for autoPET V. During challenge inference, the container reads \texttt{lesion-clicks.json}; foreground scribbles are enforced as positive evidence and used to recover local PET-hot missed regions, while background scribbles locally suppress false-positive regions. This update was introduced after the first preliminary submission showed low interactive performance because the original container did not use scribbles.
 \end{abstract}
 
 \section{Introduction}
 
-The autoPET V challenge evaluates algorithms for lesion segmentation in whole-body PET/CT. Compared with purely automatic lesion segmentation, the challenge interface includes interaction information so that algorithms can refine predictions using user-provided foreground and background scribbles. As an initial submission, we implemented a conservative automatic PET/CT baseline to validate the complete data conversion, training, Docker packaging, and Grand Challenge submission pipeline.
+The autoPET V challenge evaluates algorithms for lesion segmentation in whole-body PET/CT under an interactive protocol. The first prediction is made without scribbles, and later predictions receive foreground or background scribbles that indicate under-segmented or over-segmented regions. Therefore, a method that ignores interactions can obtain a reasonable automatic Dice score but still perform poorly on the challenge's interactive area-under-curve metrics.
 
-The present preliminary system focuses on robust container execution and correct input/output handling. It uses CT and PET volumes as image channels and produces a binary tumor-lesion mask in the official output interface. Although the container accepts \texttt{lesion-clicks.json}, the current checkpoint does not yet use scribbles during inference. Scribble-aware refinement is planned for subsequent versions.
-
+Our preliminary system keeps the already trained automatic PET/CT model and adds a deterministic interaction layer around it. The model still uses CT and PET volumes as image channels, but the container now parses all foreground and background points in \texttt{lesion-clicks.json}. The refinement layer treats foreground scribbles as hard positive constraints and background scribbles as hard local negative constraints. This provides a fast, low-risk improvement path without retraining the large 3D model.
 \section{Data Preparation}
 
 We used the QIBA-aligned FDG and PSMA PET/CT databases released for autoPET V. After conversion to nnU-Net-style training folders, the training set contained 1611 complete cases, including 1014 FDG cases and 597 PSMA cases. Each complete case contains a CT volume, a PET volume, and a binary lesion label. The image channels were organized as:
@@ -50,7 +49,7 @@ During training, CT intensities were clipped to $[-1000, 1000]$ HU and z-score n
 
 \section{Model Architecture}
 
-The preliminary model is a 3D nnU-Net-style convolutional encoder--decoder. It receives two input channels, CT and PET, and predicts two segmentation classes: background and lesion. The encoder uses six feature stages with channel widths $(32, 64, 128, 256, 320, 320)$ and strided 3D convolutions for downsampling. The decoder mirrors the encoder and outputs dense segmentation logits.
+The automatic backbone is a 3D nnU-Net-style convolutional encoder--decoder. It receives two input channels, CT and PET, and predicts two segmentation classes: background and lesion. The encoder uses six feature stages with channel widths $(32, 64, 128, 256, 320, 320)$ and strided 3D convolutions for downsampling. The decoder mirrors the encoder and outputs dense segmentation logits.
 
 In addition to the segmentation decoder, we attach a lesion-presence classification head to the encoder bottleneck. This head consists of adaptive average pooling, a fully connected hidden layer, dropout, and a binary output logit. The classification probability is used during inference as an optional gate: if the case-level probability is below a threshold, the segmentation mask can be set to empty to suppress false positives on negative cases.
 
@@ -88,7 +87,7 @@ The best checkpoint according to validation gated Dice was selected for the prel
 
 The Grand Challenge container follows the official autoPET V interface. It reads one CT MHA file from \texttt{/input/images/ct/}, one PET MHA file from \texttt{/input/images/pet/}, and the interaction file \texttt{/input/lesion-clicks.json}. The predicted binary segmentation is written to \texttt{/output/images/tumor-lesion-segmentation/} as an MHA image using the input CT geometry.
 
-At inference time, the MHA inputs are converted internally for processing, normalized using the same preprocessing as training, and segmented by sliding-window inference. The default inference parameters are shown in Table~\ref{tab:inference}. The Docker image is based on a PyTorch CUDA runtime and is intended to run with GPU acceleration.
+At inference time, the MHA inputs are converted internally for processing, normalized using the same preprocessing as training, and segmented by sliding-window inference. The automatic prediction is then refined using the interaction file when scribbles are present. The Docker image is based on a PyTorch CUDA runtime and is intended to run with GPU acceleration.
 
 \begin{table}[h]
 \centering
@@ -100,7 +99,13 @@ Parameter & Value \\
 \midrule
 Patch size & $112 \times 160 \times 128$ \\
 Sliding-window overlap & 0.25 \\
-Classification gate threshold & 0.3 \\
+Classification gate threshold & 0.7 for no-scribble prediction \\
+Disable classification gate when scribbles exist & yes \\
+Foreground scribble radius & 3 voxels \\
+Background suppression radius & 5 voxels \\
+Local PET-growth ROI radius & 14 voxels \\
+Local PET-growth percentile & 90th percentile \\
+Maximum PET-grown component & 4000 voxels \\
 Minimum component size filter & disabled \\
 Output format & MHA \\
 Output interface & \texttt{tumor-lesion-segmentation} \\
@@ -108,17 +113,27 @@ Output interface & \texttt{tumor-lesion-segmentation} \\
 \end{tabular}
 \end{table}
 
+\section{Scribble-Aware Refinement}
+
+The first preliminary score indicated that the automatic model alone was insufficient for the interactive evaluation protocol. We therefore added a deterministic refinement module that operates after the model prediction. The module supports the official Grand Challenge point format with entries named \texttt{tumor} and \texttt{background}, as well as equivalent foreground/background aliases.
+
+When foreground scribbles are present, the classification gate is disabled to avoid suppressing a case that the evaluator has explicitly marked as containing missed tumor. The algorithm then forces a small spherical foreground core around each tumor scribble, keeps predicted connected components that touch foreground scribbles, and grows a local PET-hot connected region around foreground scribbles that were not covered by the automatic mask. The growth threshold is chosen from the local PET intensity distribution and the PET value at the scribble seed, with a component-size cap to limit runaway expansion.
+
+When background scribbles are present, the algorithm removes a local spherical region around each background scribble after prediction and again after foreground recovery. This makes the output respect negative interactions while preserving distant lesions. The current refinement is deliberately conservative: it is intended to improve AUC over repeated interactions without introducing large architecture changes immediately before preliminary resubmission.
+
 \section{Preliminary Validation and Observed Failure Modes}
 
 We performed an additional internal validation analysis after training. On the 322-case validation split, a deterministic patch evaluation yielded a mean Dice of 0.5927 on non-empty cases and a median Dice of 0.6796. FDG cases performed better than PSMA cases, with mean non-empty Dice values of 0.6654 and 0.5229, respectively. Small lesions remained difficult, with mean Dice 0.4974 for cases with fewer than 1000 labeled lesion voxels.
 
-Selected full-volume sliding-window checks confirmed that the weakest cases were dominated by small-lesion misses, under-segmentation of multifocal PSMA disease, spatially displaced predictions, and false positives around physiologic FDG uptake. These observations motivate the next development steps: stronger small-lesion and PSMA sampling, hard-negative mining around PET-hot physiologic regions, improved post-processing, and explicit scribble-aware refinement.
+A classification-gate scan on the same validation split showed that raising the no-scribble gate from 0.3 to 0.7 improved mean gated Dice across all validation cases by reducing empty-case false positives, while keeping non-empty Dice similar. For the updated preliminary container, the gate is used only for no-scribble predictions; it is disabled once foreground or background scribbles are provided. Remote sanity checks on weak PSMA cases showed that foreground scribbles recovered missed voxels and improved Dice in those cases, but the gains remain limited because the backbone was not trained with scribble channels.
+
+Selected full-volume sliding-window checks confirmed that the weakest cases were dominated by small-lesion misses, under-segmentation of multifocal PSMA disease, spatially displaced predictions, and false positives around physiologic FDG uptake. These observations motivate the next development steps: training a true four-channel CT/PET/foreground/background nnU-Net-style model, stronger small-lesion and PSMA sampling, and hard-negative mining around PET-hot physiologic regions.
 
 \section{Limitations and Future Work}
 
-This preliminary method has three important limitations. First, it is an automatic segmentation baseline and does not yet use scribbles for refinement, even though the official JSON input is accepted. Second, training and validation were patch-based, so full-volume validation needs to be expanded before final submission. Third, the current model is weaker on small lesions and PSMA cases than on larger FDG lesions.
+This preliminary method has three important limitations. First, the neural network was trained as a two-channel automatic segmentation model, so the current interaction support is implemented as post-processing rather than learned prompt conditioning. Second, training and validation were patch-based, so full-volume validation needs to be expanded before final submission. Third, the current model is weaker on small lesions and PSMA cases than on larger FDG lesions.
 
-Future work will incorporate foreground and background scribbles as additional spatial prompts, add hard-negative sampling, tune post-processing thresholds per tracer, and compare against a standard nnU-Net v2 full-resolution baseline.
+Future work will train foreground and background scribble channels directly, simulate the official iterative correction loop during training, add hard-negative sampling, tune post-processing thresholds per tracer, and compare against a standard nnU-Net v2 full-resolution baseline.
 
 \section{Code Availability}
 
@@ -131,7 +146,7 @@ Training data and challenge test data are not redistributed in the repository. M
 
 \section{Conclusion}
 
-We present a preliminary automatic 3D PET/CT segmentation baseline for autoPET V. The method establishes a complete training, inference, and Docker submission pipeline with the official Grand Challenge input/output interface. The preliminary model is intended as a sanity-check submission and as a foundation for subsequent interactive, scribble-aware lesion segmentation improvements.
+We present a preliminary scribble-aware 3D PET/CT segmentation baseline for autoPET V. The method establishes a complete training, inference, and Docker submission pipeline with the official Grand Challenge input/output interface, and adds deterministic foreground/background scribble refinement to address the main weakness observed in the first preliminary submission. The updated method is still a baseline, but it is better aligned with the interactive evaluation protocol and provides a foundation for a learned prompt-conditioned model.
 
 \begin{thebibliography}{9}
 

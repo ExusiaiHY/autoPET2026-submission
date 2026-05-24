@@ -1,6 +1,6 @@
 # autoPET2026 Submission
 
-Preliminary autoPET V 2026 submission code for whole-body PET/CT lesion segmentation.
+Preliminary autoPET V 2026 submission code for whole-body PET/CT lesion segmentation with scribble-aware inference refinement.
 
 ## Contents
 
@@ -30,12 +30,12 @@ Then run:
 
 ```bash
 ./submissions/build.sh autopet2026-preliminary:latest
-./submissions/export.sh autopet2026-preliminary:latest submissions/autopet2026_preliminary.tar.gz
+./submissions/export.sh autopet2026-preliminary:latest submissions/autopet2026_preliminary_scribble_v2.tar.gz
 ```
 
 ## Preliminary Method
 
-The current preliminary model is a 3D nnU-Net-style PET/CT segmentation model with an auxiliary lesion-presence classification head. It accepts the official scribble JSON input but does not yet use scribbles for interactive refinement.
+The current preliminary model is a 3D nnU-Net-style PET/CT segmentation model with an auxiliary lesion-presence classification head. The container now parses the official foreground/background scribble JSON input and applies deterministic refinement: foreground scribbles force local positive evidence and PET-hot recovery, while background scribbles suppress local false-positive regions.
 
 See `docs/method_description_preliminary.md` for details.
 

@@ -1,10 +1,10 @@
 # Preliminary Method Description for autoPET V 2026
 
-This document describes the preliminary autoPET V submission used for sanity checking on the Preliminary Test Set. A full preprint will be prepared before the final test phase.
+This document describes the preliminary autoPET V submission used for the Preliminary Test Set. The current version adds scribble-aware inference refinement after the first low-scoring automatic-only submission.
 
 ## Task
 
-The algorithm performs whole-body PET/CT lesion segmentation for the autoPET V challenge. It follows the Grand Challenge container interface with CT and PET images in MHA format and writes a binary tumor-lesion segmentation mask in MHA format.
+The algorithm performs whole-body PET/CT lesion segmentation for the autoPET V challenge. It follows the Grand Challenge container interface with CT and PET images in MHA format plus `lesion-clicks.json`, and writes a binary tumor-lesion segmentation mask in MHA format.
 
 ## Model
 
@@ -13,7 +13,7 @@ The preliminary model is a 3D nnU-Net-style encoder-decoder segmentation network
 1. CT image in HU units.
 2. PET image in SUV units.
 
-A lesion-presence classification head branches from the encoder bottleneck. During inference, the classification probability can gate the segmentation output to suppress false positives on likely negative cases.
+A lesion-presence classification head branches from the encoder bottleneck. During no-scribble inference, the classification probability can gate the segmentation output to suppress false positives on likely negative cases. Once scribbles are present, this gate is disabled so explicit foreground/background interactions are not ignored.
 
 ## Training Data
 
@@ -25,11 +25,11 @@ The preliminary checkpoint was trained for 50 epochs with random 3D patches of s
 
 ## Inference
 
-The container performs sliding-window inference with patch size `112 x 160 x 128`, overlap `0.25`, and classification gate threshold `0.3`. The output is saved to the official `tumor-lesion-segmentation` output interface.
+The container performs sliding-window inference with patch size `112 x 160 x 128`, overlap `0.25`, and no-scribble classification gate threshold `0.7`. If foreground scribbles are present, the output keeps components touching the scribbles, forces a small positive core, and locally grows PET-hot missed regions. If background scribbles are present, the output suppresses a local region around the negative scribbles. The output is saved to the official `tumor-lesion-segmentation` output interface.
 
 ## Current Limitations
 
-This preliminary version reads `lesion-clicks.json` to satisfy the official interface but does not yet use scribbles for interactive refinement. Future versions will add scribble-aware refinement and improved handling of small lesions and PSMA cases.
+This preliminary version uses deterministic post-processing rather than a neural network trained with scribble channels. It is expected to improve interactive AUC relative to the automatic-only submission, but the next major step is to train a true four-channel CT/PET/foreground/background model with simulated iterative corrections.
 
 ## Code and Reproducibility
 
