@@ -1,0 +1,33 @@
+.git
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.DS_Store
+.venv
+venv
+.env
+.env.*
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.ipynb_checkpoints
+
+# Do not ship datasets, local experiment outputs, or logs in the algorithm image.
+data/raw/**
+data/processed/**
+data/nnunet_raw/**
+data/nnunet_preprocessed/**
+outputs/**
+logs/**
+notebooks/**
+
+# Keep submission weights; exclude other accidental large artifacts.
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.nii
+*.nii.gz
+*.mha
+!submissions/weights/**

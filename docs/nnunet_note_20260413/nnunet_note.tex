@@ -1,0 +1,230 @@
+\documentclass[11pt,a4paper,fontset=fandol]{ctexart}
+
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage{hyperref}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!50!black,
+  urlcolor=blue!60!black,
+  pdftitle={nnU-Net 学习笔记},
+  pdfauthor={Codex}
+}
+
+\title{\textbf{nnU-Net 学习笔记}\\
+\large 基于官方仓库与文档的简明整理}
+\author{autoPET2026 项目笔记}
+\date{2026-04-13}
+
+\begin{document}
+\maketitle
+
+\section{一句话先说清}
+
+nnU-Net 不是“某一个固定的 U-Net 模型”，而是一套\textbf{面向医学图像分割的数据驱动自动配置框架}。它的核心目标是：给定一个新的分割数据集，尽量\textbf{自动决定}预处理、网络拓扑、patch size、训练策略、推理与后处理，使用户不用为每个任务手工调很多超参数，也能拿到非常强的基线性能。
+
+\section{它到底是什么}
+
+根据 MIC-DKFZ 官方仓库与论文，nnU-Net 的定位可以概括为三层：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{一套规则化的方法学}：把医学图像分割里大量经验做法整理成可重复的启发式规则。
+  \item \textbf{一个自动化系统}：读取数据集后，分析图像尺寸、体素间距、类别分布等“数据指纹”，再自动生成合适的训练方案。
+  \item \textbf{一个强基线框架}：很多任务上即使不做任务特化设计，nnU-Net 也能取得非常高的结果，因此经常被当作医学分割比赛或论文实验的默认起点。
+\end{enumerate}
+
+\noindent
+所以，nnU-Net 的重点不只是 “U-Net” 这个网络本身，而是围绕分割任务建立起来的一整条\textbf{端到端自动配置流水线}。
+
+\section{为什么它重要}
+
+传统做法常见的问题是：换一个数据集，就要重新决定以下内容。
+
+\begin{itemize}[leftmargin=2em]
+  \item 图像要不要重采样，重采样到什么分辨率
+  \item 强度如何归一化
+  \item 用 2D 还是 3D
+  \item 网络深度、卷积核、patch size、batch size 怎么配
+  \item 训练轮数、数据增强、推理时滑窗与集成如何设置
+  \item 后处理要不要保留最大连通域，或者按类别做规则筛选
+\end{itemize}
+
+\noindent
+这些选择往往非常依赖经验。nnU-Net 的贡献是把其中一大部分经验系统化，变成“尽量自动”的配置规则。这样做的价值有两个：
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{降低上手门槛}：新任务可以更快得到一个靠谱基线。
+  \item \textbf{提高实验公平性}：研究者可以先站在一个强且标准化的基线之上，再讨论自己的改进到底有没有真实价值。
+\end{itemize}
+
+\section{nnU-Net 的核心思想}
+
+\subsection{1. 先看数据，再决定模型}
+
+nnU-Net 不先假设“所有数据都适合同一种网络”，而是先提取数据集特征，也就是官方文档里强调的 dataset fingerprint。它会关注：
+
+\begin{itemize}[leftmargin=2em]
+  \item 图像维度与矩阵大小
+  \item 体素 spacing 是否各向异性
+  \item 不同病例的尺寸统计
+  \item 模态数量，例如 CT、MRI、多模态输入
+  \item 标签类别与前景占比
+\end{itemize}
+
+\noindent
+随后再由这些统计量反推网络与训练计划。这个思路本质上是：
+\textbf{不是让人手工适配模型到数据，而是让系统自动适配数据到配置。}
+
+\subsection{2. 自动规划完整分割流水线}
+
+nnU-Net 自动化的不是单个环节，而是整条 pipeline，通常包括：
+
+\begin{enumerate}[leftmargin=2em]
+  \item 数据集格式化与校验
+  \item 提取 fingerprint
+  \item 自动生成 plan
+  \item 预处理与重采样
+  \item 训练 2D / 3D 配置
+  \item 验证与模型选择
+  \item 推理、滑窗预测、测试时增强
+  \item 后处理与导出结果
+\end{enumerate}
+
+\noindent
+这也是为什么官方常说它是一个 \textbf{framework}，而不是一个单独网络。
+
+\subsection{3. 使用启发式而不是黑盒 AutoML}
+
+nnU-Net 不是那种极重的神经架构搜索。它主要依赖大量经过验证的\textbf{专家启发式规则}。例如：
+
+\begin{itemize}[leftmargin=2em]
+  \item 根据显存约束与图像尺寸自动确定 patch size 和 batch size
+  \item 根据 spacing 特征决定更偏 2D 还是 3D
+  \item 根据受感受野约束自动调整网络层数
+  \item 根据验证结果决定后处理是否保留
+\end{itemize}
+
+\noindent
+这使它在实用性上很强：比完全手工更自动，又比大规模搜索更省资源。
+
+\section{它通常怎么工作}
+
+可以把 nnU-Net 理解为下面这条逻辑链：
+
+\begin{center}
+数据集 $\rightarrow$ 指纹分析 $\rightarrow$ 自动规划 $\rightarrow$ 预处理 $\rightarrow$ 训练 $\rightarrow$ 集成/后处理 $\rightarrow$ 分割结果
+\end{center}
+
+\subsection{典型流程}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 把数据整理成 nnU-Net 需要的目录与元信息格式。
+  \item 运行数据指纹提取和 experiment planning。
+  \item 系统据此生成适合该数据集的配置。
+  \item 训练对应的模型配置，例如 2D、3D full resolution，必要时还会有级联方案。
+  \item 在验证集上比较配置效果，并在推理阶段做模型集成和后处理。
+\end{enumerate}
+
+\subsection{为什么经常能打}
+
+它表现强，不一定因为某个网络结构非常新，而是因为它把医学分割中大量\textbf{容易被低估但极其关键的工程细节}做得很完整：
+
+\begin{itemize}[leftmargin=2em]
+  \item spacing-aware 的重采样
+  \item 合理的 patch 与上下文覆盖
+  \item 稳定的数据增强
+  \item 针对医学图像的训练与推理细节
+  \item 基于验证结果的后处理决策
+\end{itemize}
+
+\noindent
+很多论文的所谓“新模型”如果没有把这些细节做扎实，最终反而会输给 nnU-Net 这种系统化基线。
+
+\section{它不是什么}
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{它不是万能自动机器学习平台}：它主要针对监督式医学图像分割。
+  \item \textbf{它不是交互式分割方法本身}：原生强项是常规分割流程，不是直接吃 scribbles 做交互更新。
+  \item \textbf{它不是“零思考”方案}：虽然很自动，但任务定义、数据清洗、标注质量、评价协议、部署约束仍然需要人理解。
+\end{itemize}
+
+\section{与 autoPET 2026 的关系}
+
+我们的 challenge 是\textbf{交互式全身 PET/CT 病灶分割}。从这个目标看，nnU-Net 的价值主要在于：
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{作为强初始分割基线}：先把 PET/CT 病灶分割做稳。
+  \item \textbf{作为工程骨架}：数据预处理、训练、验证、推理流程都比较成熟。
+  \item \textbf{作为对照实验}：后续无论接 scribble 编码、交互 refinement 还是 prompt-based 模块，都应该和 nnU-Net 基线比较。
+\end{enumerate}
+
+\subsection{对本项目的直接启发}
+
+\begin{itemize}[leftmargin=2em]
+  \item PET/CT 是多模态输入，nnU-Net 很适合作为标准化多通道分割起点。
+  \item 病灶分割对 spacing、前景稀疏性、patch 设计非常敏感，nnU-Net 在这些环节经验很强。
+  \item 但 challenge 需要交互式纠错，所以\textbf{只跑原生 nnU-Net 还不够}，后面仍要考虑 scribble 融合机制。
+\end{itemize}
+
+\subsection{一个务实路线}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 先把 autoPET 数据转成 nnU-Net v2 所需格式。
+  \item 跑 fingerprint extraction + planning，得到可靠 baseline。
+  \item 先训练常规 lesion segmentation 模型。
+  \item 再研究如何把 scribbles 作为额外输入通道、先验掩码或 iterative refinement 信号接入。
+\end{enumerate}
+
+\section{优点与局限}
+
+\subsection{优点}
+
+\begin{itemize}[leftmargin=2em]
+  \item 基线很强，复现社区经验的成本低
+  \item 自动化程度高，减少低价值调参
+  \item 训练、推理、后处理链条完整
+  \item 在比赛和论文里有很强的参考价值
+\end{itemize}
+
+\subsection{局限}
+
+\begin{itemize}[leftmargin=2em]
+  \item 不直接解决交互式分割问题
+  \item 对任务外知识的利用有限，例如点击、scribble、文本提示
+  \item 尽管自动化强，但显存、算力和数据格式规范仍然要求较高
+  \item 当任务目标非常特殊时，仍可能需要任务定制模块
+\end{itemize}
+
+\section{我对 nnU-Net 的简化理解}
+
+如果只用一句更通俗的话概括：
+
+\begin{quote}
+nnU-Net 是“把医学图像分割里那些本来需要资深工程师手工决定的常见配置，尽量自动做掉”的强基线系统。
+\end{quote}
+
+\noindent
+它的真正价值不只是一个 U-Net，而是把“分割工程”本身产品化、规则化、标准化。
+
+\section{对当前项目的建议}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 先把 nnU-Net v2 作为常规分割 baseline 跑通。
+  \item 不要一开始就跳到复杂交互模型，否则很难判断收益来自哪里。
+  \item 后续所有交互式方法，都应该回答一个问题：\textbf{相比 nnU-Net 初始分割，scribble 反馈到底带来了多少增益？}
+\end{enumerate}
+
+\section{参考来源}
+
+\begin{enumerate}[leftmargin=2em]
+  \item 官方仓库：\href{https://github.com/MIC-DKFZ/nnUNet}{MIC-DKFZ/nnUNet}
+  \item 官方说明文档（How nnU-Net works）：\href{https://github.com/MIC-DKFZ/nnUNet/blob/master/documentation/explanation/how-nnunet-works.md}{how-nnunet-works.md}
+  \item Getting Started：\href{https://github.com/MIC-DKFZ/nnUNet/blob/master/documentation/getting-started/README.md}{documentation/getting-started/README.md}
+  \item 论文：Isensee F, Jaeger PF, Kohl SAA, et al. nnU-Net: a self-configuring method for deep learning-based biomedical image segmentation. \textit{Nature Methods}, 2021.
+\end{enumerate}
+
+\end{document}

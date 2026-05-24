@@ -1,0 +1,108 @@
+# Default configuration for autoPET 2026 Challenge
+
+# Experiment settings
+experiment_name: "autopet_baseline"
+seed: 42
+device: "cuda"  # or "cpu"
+
+# Data settings
+data:
+  data_dir: "data/processed/nnunet"
+  tracer: null  # null for both, or "FDG" / "PSMA"
+  cache: false
+  
+  # Preprocessing
+  target_spacing: [3.0, 3.0, 3.0]  # mm
+  clip_ct: [-1000, 1000]  # HU
+  normalize_pet: true
+  
+  # Augmentation
+  augmentation:
+    random_flip: true
+    random_rotate: true
+    random_scale: [0.9, 1.1]
+    elastic_deformation: false
+
+# Model settings
+model:
+  name: "nnunet"  # or "unet", "swinunetr"
+  
+  # UNet architecture
+  in_channels: 2  # CT + PET
+  num_classes: 2  # Background + Lesion
+  features: [32, 64, 128, 256, 512]
+  
+  # Deep supervision
+  deep_supervision: true
+  deep_supervision_scales: [0.5, 0.25]
+
+# Training settings
+training:
+  batch_size: 2
+  num_epochs: 1000
+  num_workers: 4
+  
+  # Optimizer
+  optimizer:
+    name: "adamw"
+    lr: 0.001
+    weight_decay: 0.0001
+  
+  # Learning rate schedule
+  scheduler:
+    name: "cosine"
+    warmup_epochs: 50
+    min_lr: 0.00001
+  
+  # Loss function
+  loss:
+    name: "dice_ce"  # Dice + Cross Entropy
+    dice_weight: 0.5
+    ce_weight: 0.5
+  
+  # Gradient clipping
+  clip_grad: 12.0
+  
+  # Early stopping
+  early_stopping:
+    patience: 100
+    min_delta: 0.0001
+
+# Validation settings
+validation:
+  val_freq: 10  # Validate every N epochs
+  save_best: true
+  metric: "dice"
+
+# Interactive segmentation settings
+interactive:
+  max_iterations: 5
+  scribble_strategy: "error_based"  # or "random", "uncertainty"
+  
+  # Click simulation
+  clicks:
+    num_positive: 3
+    num_negative: 3
+    dilation_radius: 2
+
+# Logging settings
+logging:
+  log_dir: "logs"
+  checkpoint_dir: "outputs/checkpoints"
+  log_freq: 10  # Log every N steps
+  
+  # Wandb
+  use_wandb: false
+  wandb_project: "autopet2026"
+  wandb_entity: null
+
+# Evaluation settings
+evaluation:
+  metrics: ["dice", "dmm", "fpv", "fnv"]
+  save_predictions: true
+  predictions_dir: "outputs/predictions"
+
+# Submission settings
+submission:
+  docker_image: "autopet2026:latest"
+  export_dir: "submissions"

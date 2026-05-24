@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local/editor
+.DS_Store
+.env
+.env.*
+.claude/
+
+# Data and experiment artifacts
+data/
+logs/
+outputs/
+notebooks/.ipynb_checkpoints/
+
+# Submission artifacts and model weights
+submissions/*.tar.gz
+submissions/test_input/
+submissions/test_output/
+submissions/weights/*
+!submissions/weights/.gitkeep
+
+# Medical/image/model binaries
+*.nii
+*.nii.gz
+*.mha
+*.zip
+*.tar
+*.tgz
+*.pth
+*.pt
+*.ckpt

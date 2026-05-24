@@ -1,0 +1,5 @@
+SimpleITK==2.5.2
+nibabel==5.3.2
+numpy==1.26.4
+scipy==1.15.3
+dynamic-network-architectures==0.3.1
